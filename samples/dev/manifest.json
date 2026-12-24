@@ -1,0 +1,7 @@
+{
+  "schema": "ps-v2",
+  "dataset_id": "dev-only",
+  "split": "dev",
+  "rows": 100,
+  "purpose": "Repeated fixtures for interface checks only. Never evaluate on these."
+}
