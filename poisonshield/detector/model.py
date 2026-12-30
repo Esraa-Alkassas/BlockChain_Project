@@ -20,6 +20,9 @@ from . import features
 from .addresses import normalize_recipient
 
 SCORE_TOLERANCE = 1e-6
+DEV_DATASET = "dev-only"
+# The training split fixed in section 9 of the team plan.
+TRAIN_COUNTS = {"rows": 6000, "positive": 1200, "negative": 4800, "wallets": 300}
 
 # Fixed fictional input for model/check.json. Offline only, never a payee.
 _WALLET = "0x" + "1" * 40
@@ -51,6 +54,23 @@ def _targets_by_id(batch: Batch, labels: tuple[Label, ...]) -> dict[str, int]:
     _require(all(type(t) is int and t in (0, 1) for t in targets.values()), "BAD_TARGET")
     _require(set(targets.values()) == {0, 1}, "ONE_CLASS_ONLY")
     return targets
+
+
+def _check_release(batch: Batch, targets: dict[str, int]) -> None:
+    """The real training split must be M1's full release, not a sample or dev data."""
+    _require(batch.dataset_id != DEV_DATASET, "DEV_DATA_AS_TRAIN")
+    positive = sum(targets.values())
+    found = {"rows": len(targets), "positive": positive, "negative": len(targets) - positive,
+             "wallets": len({c.wallet_group for c in batch.cases})}
+    for name, expected in TRAIN_COUNTS.items():
+        _require(found[name] == expected,
+                 f"BAD_TRAIN_COUNTS {name}: expected {expected}, found {found[name]}")
+
+
+def _check_event_order(context: WalletContext) -> None:
+    """Oldest first. Several events may share one block."""
+    blocks = [e.block for e in context.events]
+    _require(blocks == sorted(blocks), "EVENTS_OUT_OF_ORDER")
 
 
 class FittedDetector:
@@ -101,10 +121,13 @@ class LogisticTrainer:
         _check_batch(train)
         _require(train.split in self._splits, "TRAIN_SPLIT_ONLY")
         targets = _targets_by_id(train, labels)
+        if train.split == "train":
+            _check_release(train, targets)
         x, y = [], []
         cases = sorted(train.cases, key=lambda c: c.case_id)  # file order is irrelevant
         for case in cases:
             try:
+                _check_event_order(case.context)
                 x.append(features.extract_features(case.candidate, case.context).vector())
             except ValueError as problem:
                 raise ValueError(f"BAD_TRAINING_CASE {case.case_id} {problem}") from problem

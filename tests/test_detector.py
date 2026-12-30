@@ -11,6 +11,7 @@ from examples.fixtures import CASES, CONTACT, INBOUND, KNOWN, NEW, PAID, SENDER,
 from poisonshield.detector import (
     LogisticTrainer, baseline_flags, extract_features, normalize_recipient,
 )
+from tests.release import full_release
 
 EMPTY = replace(KNOWN, verified_contacts=(), events=())
 CHECKSUMMED = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"  # example from ERC-55
@@ -125,7 +126,32 @@ class ModelTests(unittest.TestCase):
         for split in ("dev", "validation", "test", "stress"):
             with self.assertRaisesRegex(ValueError, "TRAIN_SPLIT_ONLY"):
                 LogisticTrainer().fit(replace(self.batch, split=split), self.labels)
-        LogisticTrainer().fit(replace(self.batch, split="train"), self.labels)
+        self.assertEqual(LogisticTrainer().fit(*full_release()).info.fit_split, "train")
+
+    def test_dev_data_relabelled_as_train_is_rejected(self):
+        for trainer in (LogisticTrainer(), self.trainer):
+            with self.assertRaisesRegex(ValueError, "DEV_DATA_AS_TRAIN"):
+                trainer.fit(replace(self.batch, split="train"), self.labels)
+
+    def test_train_counts_must_match_the_plan(self):
+        batch, labels = full_release()
+        flipped = next(i for i, x in enumerate(labels) if x.target == 0)
+        one_more_attack = labels[:flipped] + (replace(labels[flipped], target=1),) + labels[flipped + 1:]
+        merged = tuple(replace(c, wallet_group="w000") if c.wallet_group == "w001" else c
+                       for c in batch.cases)
+        for cases, y, name in ((batch.cases[:-1], labels[:-1], "rows"),
+                               (batch.cases, one_more_attack, "positive"),
+                               (merged, labels, "wallets")):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, f"BAD_TRAIN_COUNTS {name}"):
+                LogisticTrainer().fit(replace(batch, cases=cases), y)
+
+    def test_training_events_must_be_in_block_order(self):
+        def fit_with(*events):
+            case = replace(self.batch.cases[0], context=replace(KNOWN, events=events))
+            self.trainer.fit(replace(self.batch, cases=(case,) + self.batch.cases[1:]), self.labels)
+        with self.assertRaisesRegex(ValueError, "BAD_TRAINING_CASE d000 EVENTS_OUT_OF_ORDER"):
+            fit_with(INBOUND, PAID)
+        fit_with(PAID, replace(INBOUND, block=PAID.block))  # same block is allowed
 
     def test_learns_an_obvious_pattern(self):
         """Label by feature 7, then confirm attack-like cases score higher."""

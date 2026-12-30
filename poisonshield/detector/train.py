@@ -11,9 +11,10 @@ from pathlib import Path
 
 from poisonshield.shared.contracts import FEATURES, SCHEMA, Batch, CaseRow, Event, Label, WalletContext
 
-from .model import LogisticTrainer
+from .model import DEV_DATASET, LogisticTrainer
 
 DEV_FOLDER = Path(__file__).resolve().parents[2] / "samples" / "dev"
+DATA_FILES = ("cases.jsonl", "labels.jsonl")
 
 
 def _require(valid, message):
@@ -41,8 +42,10 @@ def read_training_files(manifest_path: Path, folder: Path, split: str):
         _require(manifest["split"] == "dev", "manifest: not the dev sample")
         promised = {"rows": manifest["rows"]}
     else:
-        _require(manifest["dataset_id"] != "dev-only", "dev data cannot be the real training set")
+        _require(manifest["dataset_id"] != DEV_DATASET, "dev data cannot be the real training set")
         promised = manifest["splits"][split]
+        missing = [n for n in DATA_FILES if n not in promised.get("checksums", {})]
+        _require(not missing, f"manifest: no checksum for {', '.join(missing)}")
     for name, expected in promised.get("checksums", {}).items():
         actual = hashlib.sha256((folder / name).read_bytes()).hexdigest()
         _require(actual == expected, f"{name}: checksum differs from the manifest")
@@ -56,7 +59,7 @@ def read_training_files(manifest_path: Path, folder: Path, split: str):
     for key, value in found.items():
         _require(promised.get(key, value) == value,
                  f"{key}: manifest says {promised.get(key)}, files contain {value}")
-    return Batch(SCHEMA, manifest["dataset_id"], split, cases), labels, "checksums" in promised
+    return Batch(SCHEMA, manifest["dataset_id"], split, cases), labels
 
 
 def summarize(detector, batch, labels) -> list[str]:
@@ -88,12 +91,10 @@ def main(argv=None) -> int:
     out = args.out or args.artifacts / ("practice-model" if args.practice else "model")
     try:
         if args.practice:
-            batch, labels, hashed = read_training_files(DEV_FOLDER / "manifest.json", DEV_FOLDER, "dev")
+            batch, labels = read_training_files(DEV_FOLDER / "manifest.json", DEV_FOLDER, "dev")
         else:
-            batch, labels, hashed = read_training_files(data / "manifest.json", data / "train", "train")
+            batch, labels = read_training_files(data / "manifest.json", data / "train", "train")
         print(f"1. Read {len(batch.cases)} cases and {len(labels)} labels from {batch.dataset_id}")
-        if not args.practice and not hashed:
-            print("   NOTE: the manifest has no checksums, so file integrity was not checked")
         trainer = LogisticTrainer(allow_dev=args.practice)
         detector = trainer.fit(batch, labels)
         print(f"2. Trained model {detector.info.model_version}")
