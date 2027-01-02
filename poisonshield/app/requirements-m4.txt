@@ -1,0 +1,4 @@
+# M4 Streamlit and checksum handling only. The core service uses the standard library.
+streamlit==1.50.0
+eth-utils==5.3.1
+eth-hash[pycryptodome]==0.7.1
